@@ -158,8 +158,14 @@ export async function createDensePetalTypographyTextureAsync(
   ctx.font = `700 ${microFontSize}px ${FONT_STACK}`;
 
   let microCursor = (startCursor + petalIndex * 59) % totalLangs;
+  let lastYield = performance.now();
 
   for (let y = H - 6; y >= 6; y -= microStepY) {
+    if (performance.now() - lastYield > 14) {
+      if (onLayerProgress) onLayerProgress(((H - y) / H) * 0.36);
+      await yieldToFrame();
+      lastYield = performance.now();
+    }
     const v = 1 - y / H;
     const wRatio = getPetalHalfWidthRatio(v);
     const xLeft = W * (0.5 - 0.486 * wRatio);
@@ -193,7 +199,13 @@ export async function createDensePetalTypographyTextureAsync(
   // =========================================================================
   ctx.save();
   ctx.font = `700 15px ${FONT_STACK}`;
+  lastYield = performance.now();
   for (let lane = -15; lane <= 15; lane++) {
+    if (performance.now() - lastYield > 14) {
+      if (onLayerProgress) onLayerProgress(0.36 + ((lane + 15) / 31) * 0.30);
+      await yieldToFrame();
+      lastYield = performance.now();
+    }
     const laneU = lane / 15.5;
     let y = H - 14;
     let vCur = (startCursor + petalIndex * 73 + (lane + 16) * 13) % totalLangs;
@@ -230,10 +242,16 @@ export async function createDensePetalTypographyTextureAsync(
   const heroFontSize = 27;
   const heroStepY = 25;
   ctx.font = `700 ${heroFontSize}px ${FONT_STACK}`;
+  lastYield = performance.now();
 
   for (let rowIdx = 0; ; rowIdx++) {
     const y = H - 18 - rowIdx * heroStepY;
     if (y < 16) break;
+    if (performance.now() - lastYield > 14) {
+      if (onLayerProgress) onLayerProgress(0.66 + ((H - y) / H) * 0.28);
+      await yieldToFrame();
+      lastYield = performance.now();
+    }
 
     const v = 1 - y / H;
     const wRatio = getPetalHalfWidthRatio(v);
@@ -381,7 +399,7 @@ export async function createDensePetalTypographyTextureAsync(
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 12;
+  texture.anisotropy = 16;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.magFilter = THREE.LinearFilter;
   texture.needsUpdate = true;

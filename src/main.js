@@ -26,20 +26,58 @@ import {
   yieldToFrame,
 } from './textTexture.js';
 
-// --- Minimal 0-100% Loading DOM ---
+// --- Minimal Silky-Smooth 0-100% Loading DOM ---
 const loadingOverlay = document.getElementById('loading-overlay');
 const loadingPercentEl = document.getElementById('loading-percent');
 const loadingRingEl = document.getElementById('loading-ring-progress');
 
-const RING_CIRCUMFERENCE = 2 * Math.PI * 52; // 326.73
-let currentDisplayedPercent = 0;
+const RING_CIRCUMFERENCE = 2 * Math.PI * 56; // 351.86
+let targetLoadingPercent = 0;
+let displayedLoadingPercent = 0;
+let loadingAnimActive = true;
 
 function updateLoadingUI(percent) {
-  const clamped = Math.max(currentDisplayedPercent, Math.min(100, Math.round(percent)));
-  currentDisplayedPercent = clamped;
-  loadingPercentEl.textContent = String(clamped);
-  const offset = RING_CIRCUMFERENCE * (1 - clamped / 100);
+  targetLoadingPercent = Math.max(targetLoadingPercent, Math.min(100, percent));
+}
+
+function tickLoadingRing() {
+  if (!loadingAnimActive) return;
+
+  const diff = targetLoadingPercent - displayedLoadingPercent;
+  if (diff > 0.05) {
+    // Smooth eased glide toward real asset progress so the counter never jumps abruptly
+    displayedLoadingPercent = Math.min(
+      targetLoadingPercent,
+      displayedLoadingPercent + Math.max(0.35, diff * 0.16)
+    );
+  } else {
+    displayedLoadingPercent = targetLoadingPercent;
+  }
+
+  const shownInt = Math.min(100, Math.round(displayedLoadingPercent));
+  loadingPercentEl.textContent = String(shownInt);
+  const offset = RING_CIRCUMFERENCE * (1 - displayedLoadingPercent / 100);
   loadingRingEl.style.strokeDashoffset = offset.toFixed(2);
+
+  requestAnimationFrame(tickLoadingRing);
+}
+requestAnimationFrame(tickLoadingRing);
+
+function waitForSmooth100() {
+  return new Promise((resolve) => {
+    function check() {
+      if (displayedLoadingPercent >= 99.6) {
+        displayedLoadingPercent = 100;
+        loadingPercentEl.textContent = '100';
+        loadingRingEl.style.strokeDashoffset = '0';
+        loadingAnimActive = false;
+        resolve();
+      } else {
+        requestAnimationFrame(check);
+      }
+    }
+    check();
+  });
 }
 
 // --- HUD DOM Elements ---
@@ -66,10 +104,10 @@ const searchInput = document.getElementById('lang-search-input');
 const searchClearBtn = document.getElementById('search-clear-btn');
 const searchResultsEl = document.getElementById('search-results');
 
-// Mobile / Touch Detection for optimal performance & portrait framing
+// Mobile / Touch Detection for optimal gesture & portrait framing (keep FULL HD on mobile!)
 const isTouchDevice = window.matchMedia('(hover: none) and (pointer: coarse)').matches;
 const isMobile = isTouchDevice || window.innerWidth < 768;
-const TEXTURE_SCALE = isMobile ? 0.72 : 1.0;
+const TEXTURE_SCALE = 1.0; // Full 1280x2400 HD on both desktop and mobile!
 
 // --- Scene, Camera & Renderer ---
 const scene = new THREE.Scene();
@@ -80,10 +118,10 @@ const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerH
 function getDefaultCameraPose() {
   const aspect = window.innerWidth / Math.max(1, window.innerHeight);
   // Pull camera gracefully back on narrow portrait phone screens so all 6 petals fit cleanly!
-  const portraitScale = aspect < 0.9 ? Math.min(1.62, 0.94 / aspect) : 1.0;
+  const portraitScale = aspect < 0.9 ? Math.min(1.56, 0.92 / aspect) : 1.0;
   return {
     pos: new THREE.Vector3(0.35 * portraitScale, 5.1 * portraitScale, 9.6 * portraitScale),
-    target: new THREE.Vector3(0, aspect < 0.9 ? 0.25 : 0.72, 0.2),
+    target: new THREE.Vector3(0, aspect < 0.9 ? 0.28 : 0.72, 0.2),
   };
 }
 
@@ -92,17 +130,28 @@ camera.position.copy(initialPose.pos);
 
 const renderer = new THREE.WebGLRenderer({
   canvas,
-  antialias: !isMobile,
+  antialias: true,
   alpha: true,
   powerPreference: 'high-performance',
 });
+const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.5 : 2));
+renderer.setPixelRatio(pixelRatio);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
 
-// Gentle Bloom Post-Processing
-const composer = new EffectComposer(renderer);
+// Multisampled HD RenderTarget so Bloom + Post-Processing stays razor-sharp on mobile Retina screens!
+const renderTarget = new THREE.WebGLRenderTarget(
+  Math.round(window.innerWidth * pixelRatio),
+  Math.round(window.innerHeight * pixelRatio),
+  {
+    type: THREE.HalfFloatType,
+    samples: 4,
+  }
+);
+const composer = new EffectComposer(renderer, renderTarget);
+composer.setPixelRatio(pixelRatio);
+composer.setSize(window.innerWidth, window.innerHeight);
 composer.addPass(new RenderPass(scene, camera));
 const bloomPass = new UnrealBloomPass(
   new THREE.Vector2(window.innerWidth, window.innerHeight),
@@ -1309,7 +1358,8 @@ async function initSceneWithRealTimeProgress() {
   composer.render();
 
   updateLoadingUI(100);
-  await new Promise((resolve) => setTimeout(resolve, 220));
+  await waitForSmooth100();
+  await new Promise((resolve) => setTimeout(resolve, 180));
 
   loadingOverlay.classList.add('fade-out');
   animate();
@@ -1321,9 +1371,12 @@ initSceneWithRealTimeProgress();
 window.addEventListener('resize', () => {
   const w = window.innerWidth;
   const h = window.innerHeight;
+  const pr = Math.min(window.devicePixelRatio || 1, 2);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  renderer.setPixelRatio(pr);
   renderer.setSize(w, h);
+  composer.setPixelRatio(pr);
   composer.setSize(w, h);
   bloomPass.setSize(w, h);
 });

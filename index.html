@@ -19,7 +19,8 @@
     <div id="loading-overlay" class="loading-overlay" role="status" aria-live="polite">
       <div class="loading-minimal">
         <div class="loading-ring-wrap">
-          <svg class="loading-ring" viewBox="0 0 120 120">
+          <div class="loading-ring-halo" aria-hidden="true"></div>
+          <svg class="loading-ring" viewBox="0 0 160 160">
             <defs>
               <linearGradient id="lilyGrad" x1="0%" y1="0%" x2="100%" y2="100%">
                 <stop offset="0%" stop-color="#ffffff" />
@@ -27,13 +28,13 @@
                 <stop offset="100%" stop-color="#1d56c4" />
               </linearGradient>
             </defs>
-            <circle class="loading-ring-track" cx="60" cy="60" r="52" />
+            <circle class="loading-ring-track" cx="80" cy="80" r="56" />
             <circle
               id="loading-ring-progress"
               class="loading-ring-fill"
-              cx="60"
-              cy="60"
-              r="52"
+              cx="80"
+              cy="80"
+              r="56"
               stroke="url(#lilyGrad)"
             />
           </svg>
