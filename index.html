@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Lili 3D — I Love You dalam 681 Bahasa</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <!-- Minimal Real-Time 0-100% Loading Screen -->
+    <div id="loading-overlay" class="loading-overlay" role="status" aria-live="polite">
+      <div class="loading-minimal">
+        <div class="loading-ring-wrap">
+          <svg class="loading-ring" viewBox="0 0 120 120">
+            <defs>
+              <linearGradient id="lilyGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#ffffff" />
+                <stop offset="50%" stop-color="#60a5fa" />
+                <stop offset="100%" stop-color="#1d56c4" />
+              </linearGradient>
+            </defs>
+            <circle class="loading-ring-track" cx="60" cy="60" r="52" />
+            <circle
+              id="loading-ring-progress"
+              class="loading-ring-fill"
+              cx="60"
+              cy="60"
+              r="52"
+              stroke="url(#lilyGrad)"
+            />
+          </svg>
+          <div class="loading-percent-wrap">
+            <span id="loading-percent">0</span><span class="loading-percent-sign">%</span>
+          </div>
+        </div>
+        <p class="loading-outer-love">i love you</p>
+      </div>
+    </div>
+
+    <canvas id="scene-canvas"></canvas>
+
+    <!-- Minimal "i love you" inside the app -->
+    <div class="app-love-title">i love you</div>
+
+    <!-- Language Search -->
+    <aside class="hud-search">
+      <div class="search-box">
+        <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <circle cx="11" cy="11" r="7.5" />
+          <path d="M20 20l-3.8-3.8" stroke-linecap="round" />
+        </svg>
+        <input
+          type="text"
+          id="lang-search-input"
+          placeholder="Cari bahasa atau kata... (cth: Jepang, Jawa)"
+          autocomplete="off"
+        />
+        <button id="search-clear-btn" class="icon-btn hidden" title="Hapus pencarian" aria-label="Hapus pencarian">✕</button>
+      </div>
+      <ul id="search-results" class="search-results hidden"></ul>
+    </aside>
+
+    <!-- Hover / Selected Language Tooltip Card -->
+    <div id="phrase-card" class="phrase-card hidden" aria-live="polite">
+      <button id="card-close-btn" class="card-close-btn hidden" title="Tutup fokus" aria-label="Tutup fokus">✕</button>
+      <div class="phrase-card-region" id="card-region">Nusantara</div>
+      <div class="phrase-card-text" id="card-text">Aku cinta kamu</div>
+      <div class="phrase-card-roman" id="card-roman"></div>
+      <div class="phrase-card-lang" id="card-lang">Bahasa Indonesia</div>
+    </div>
+
+    <!-- Bottom Controls -->
+    <nav class="hud-controls" aria-label="Kontrol 3D">
+      <button id="btn-scroll-mode" class="ctrl-btn active" title="Ganti fungsi scroll mouse/trackpad">
+        <span class="ctrl-dot"></span>
+        <span id="scroll-mode-label">Scroll: Jelajah ↕↔</span>
+      </button>
+
+      <button id="btn-glow-mode" class="ctrl-btn active" title="Nyalakan atau matikan pendaran cahaya">
+        <span id="glow-mode-label">Cahaya: Aktif</span>
+      </button>
+
+      <button id="btn-autorotate" class="ctrl-btn active" title="Putar otomatis">
+        <span>Auto-Putar</span>
+      </button>
+
+      <div class="ctrl-divider"></div>
+
+      <button id="btn-zoom-in" class="ctrl-btn ctrl-icon" title="Perbesar" aria-label="Perbesar">+</button>
+      <button id="btn-zoom-out" class="ctrl-btn ctrl-icon" title="Perkecil" aria-label="Perkecil">−</button>
+      <button id="btn-reset" class="ctrl-btn" title="Reset posisi kamera">Reset</button>
+    </nav>
+
+    <!-- Subtle Navigation Guide -->
+    <footer class="hud-hint">
+      <span>Geser: Putar 3D</span>
+      <span class="sep">·</span>
+      <span>Klik Kanan / 2 Jari: Geser Posisi</span>
+      <span class="sep">·</span>
+      <span>Scroll ↕↔ / Panah: Jelajah &amp; Putar</span>
+      <span class="sep">·</span>
+      <span>Zoom / Klik Kata: Baca Detail</span>
+    </footer>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
