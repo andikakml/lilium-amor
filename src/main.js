@@ -60,27 +60,44 @@ const btnZoomIn = document.getElementById('btn-zoom-in');
 const btnZoomOut = document.getElementById('btn-zoom-out');
 const btnReset = document.getElementById('btn-reset');
 
+const hudSearchEl = document.getElementById('hud-search');
+const mobileSearchToggle = document.getElementById('mobile-search-toggle');
 const searchInput = document.getElementById('lang-search-input');
 const searchClearBtn = document.getElementById('search-clear-btn');
 const searchResultsEl = document.getElementById('search-results');
+
+// Mobile / Touch Detection for optimal performance & portrait framing
+const isTouchDevice = window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+const isMobile = isTouchDevice || window.innerWidth < 768;
+const TEXTURE_SCALE = isMobile ? 0.72 : 1.0;
 
 // --- Scene, Camera & Renderer ---
 const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(0x030c22, 0.016);
 
 const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.08, 120);
-const DEFAULT_CAM_POS = new THREE.Vector3(0.35, 5.1, 9.6);
-const DEFAULT_TARGET = new THREE.Vector3(0, 0.72, 0.2);
-camera.position.copy(DEFAULT_CAM_POS);
+
+function getDefaultCameraPose() {
+  const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+  // Pull camera gracefully back on narrow portrait phone screens so all 6 petals fit cleanly!
+  const portraitScale = aspect < 0.9 ? Math.min(1.62, 0.94 / aspect) : 1.0;
+  return {
+    pos: new THREE.Vector3(0.35 * portraitScale, 5.1 * portraitScale, 9.6 * portraitScale),
+    target: new THREE.Vector3(0, aspect < 0.9 ? 0.25 : 0.72, 0.2),
+  };
+}
+
+const initialPose = getDefaultCameraPose();
+camera.position.copy(initialPose.pos);
 
 const renderer = new THREE.WebGLRenderer({
   canvas,
-  antialias: true,
+  antialias: !isMobile,
   alpha: true,
   powerPreference: 'high-performance',
 });
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.5 : 2));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
 
@@ -95,20 +112,25 @@ const bloomPass = new UnrealBloomPass(
 );
 composer.addPass(bloomPass);
 
-// --- OrbitControls ---
+// --- OrbitControls (Native 1-finger Rotate + 2-finger Pinch-Zoom & Pan on Mobile!) ---
 const controls = new OrbitControls(camera, canvas);
-controls.target.copy(DEFAULT_TARGET);
+controls.target.copy(initialPose.target);
 controls.enableDamping = true;
-controls.dampingFactor = 0.06;
+controls.dampingFactor = 0.07;
 controls.enablePan = true;
 controls.screenSpacePanning = true;
-controls.enableZoom = false; // Handled via custom smooth wheel engine for vertical & horizontal scroll!
+controls.enableZoom = true; // Enables smooth native 2-finger pinch-to-zoom on mobile!
+controls.touches = {
+  ONE: THREE.TOUCH.ROTATE,
+  TWO: THREE.TOUCH.DOLLY_PAN,
+};
 controls.minDistance = 1.5;
-controls.maxDistance = 24;
+controls.maxDistance = 28;
 controls.maxPolarAngle = Math.PI * 0.92;
 controls.minPolarAngle = 0.1;
-controls.rotateSpeed = 0.72;
-controls.panSpeed = 0.85;
+controls.rotateSpeed = isMobile ? 0.65 : 0.72;
+controls.panSpeed = isMobile ? 0.75 : 0.85;
+controls.zoomSpeed = 0.9;
 controls.autoRotate = true;
 controls.autoRotateSpeed = 0.42;
 
@@ -176,7 +198,8 @@ async function buildUltraDenseTextPetalsAsync() {
       langCursor,
       (layerFrac) => {
         updateLoadingUI(basePct + layerFrac * 9.5);
-      }
+      },
+      TEXTURE_SCALE
     );
 
     langCursor = nextCursor;
@@ -440,7 +463,8 @@ async function buildUltraDenseTextStemAndLeavesAsync(startCursor) {
     const { texture, hitboxes: leafHitboxes, nextCursor } = createDenseLeafTypographyTexture(
       idx,
       LOVE_LANGUAGES,
-      cursor
+      cursor,
+      TEXTURE_SCALE
     );
     cursor = nextCursor;
 
@@ -716,10 +740,13 @@ controls.addEventListener('start', () => {
   pauseAutoRotateOnInteract();
 });
 
+// Desktop wheel handler on capture phase so it overrides OrbitControls' wheel
+// while preserving native 2-finger pinch-to-zoom & pan on mobile touchscreens!
 canvas.addEventListener(
   'wheel',
   (e) => {
     e.preventDefault();
+    e.stopImmediatePropagation();
     cancelCameraAnim();
     pauseAutoRotateOnInteract();
 
@@ -745,7 +772,7 @@ canvas.addEventListener(
       velAzimuth += dx * 0.00075;
     }
   },
-  { passive: false }
+  { capture: true, passive: false }
 );
 
 window.addEventListener('keydown', (e) => {
@@ -915,13 +942,20 @@ function focusOnHitbox(hitbox) {
       .normalize();
   }
 
-  const dist = hitbox.kind === 'tube' ? 2.65 : 3.2;
+  const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+  const mobileDistBoost = aspect < 0.85 ? 1.28 : 1.0;
+  const dist = (hitbox.kind === 'tube' ? 2.65 : 3.2) * mobileDistBoost;
   const destCamPos = worldPt.clone().add(viewDir.multiplyScalar(dist));
   startCameraFlyTo(destCamPos, worldPt, 1000);
 }
 
+// Track multi-touch pointers so 2-finger pinch/pan never accidentally triggers word tap!
+const activePointers = new Set();
+let wasMultiTouch = false;
+
 canvas.addEventListener('pointermove', (e) => {
-  if (interactiveMeshes.length === 0) return;
+  // Never run heavy raycasting during touch drags or while dragging with mouse button held!
+  if (e.pointerType !== 'mouse' || e.buttons !== 0 || interactiveMeshes.length === 0) return;
   const rect = canvas.getBoundingClientRect();
   pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
   pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
@@ -941,13 +975,30 @@ canvas.addEventListener('pointermove', (e) => {
 });
 
 canvas.addEventListener('pointerdown', (e) => {
-  pointerDownPos = { x: e.clientX, y: e.clientY };
+  activePointers.add(e.pointerId);
+  if (activePointers.size > 1) {
+    wasMultiTouch = true;
+  } else {
+    wasMultiTouch = false;
+    pointerDownPos = { x: e.clientX, y: e.clientY };
+  }
+});
+
+canvas.addEventListener('pointercancel', (e) => {
+  activePointers.delete(e.pointerId);
 });
 
 canvas.addEventListener('pointerup', (e) => {
+  activePointers.delete(e.pointerId);
+  if (wasMultiTouch) {
+    if (activePointers.size === 0) wasMultiTouch = false;
+    return;
+  }
   if (interactiveMeshes.length === 0) return;
+
+  const tapThreshold = e.pointerType === 'touch' ? 14 : 6;
   const dist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
-  if (dist > 6) return;
+  if (dist > tapThreshold) return;
 
   const rect = canvas.getBoundingClientRect();
   pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -977,7 +1028,8 @@ function resetCamera() {
   velVerticalY = 0;
   velPolar = 0;
   velZoom = 0;
-  startCameraFlyTo(DEFAULT_CAM_POS, DEFAULT_TARGET, 1000);
+  const pose = getDefaultCameraPose();
+  startCameraFlyTo(pose.pos, pose.target, 1000);
 }
 
 btnScrollMode.addEventListener('click', () => {
@@ -993,7 +1045,7 @@ btnScrollMode.addEventListener('click', () => {
 
 btnGlowMode.addEventListener('click', () => {
   glowEnabled = !glowEnabled;
-  glowModeLabel.textContent = glowEnabled ? 'Cahaya: Aktif' : 'Cahaya: Tajam';
+  glowModeLabel.textContent = glowEnabled ? 'Cahaya' : 'Tajam';
   btnGlowMode.classList.toggle('active', glowEnabled);
   bloomPass.strength = glowEnabled ? 0.22 : 0.0;
 });
@@ -1062,12 +1114,19 @@ function renderSearchResults(query) {
     li.addEventListener('click', () => {
       focusOnHitbox(hb);
       searchResultsEl.classList.add('hidden');
+      hudSearchEl.classList.remove('open');
       searchInput.blur();
     });
     searchResultsEl.appendChild(li);
   });
   searchResultsEl.classList.remove('hidden');
 }
+
+mobileSearchToggle.addEventListener('click', (e) => {
+  e.stopPropagation();
+  hudSearchEl.classList.add('open');
+  setTimeout(() => searchInput.focus(), 40);
+});
 
 searchInput.addEventListener('input', (e) => renderSearchResults(e.target.value));
 searchInput.addEventListener('focus', () => {
@@ -1078,9 +1137,11 @@ searchInput.addEventListener('keydown', (e) => {
     e.preventDefault();
     focusOnHitbox(currentSearchMatches[0]);
     searchResultsEl.classList.add('hidden');
+    hudSearchEl.classList.remove('open');
     searchInput.blur();
   } else if (e.key === 'Escape') {
     searchResultsEl.classList.add('hidden');
+    hudSearchEl.classList.remove('open');
     searchInput.blur();
   }
 });
@@ -1093,6 +1154,7 @@ searchClearBtn.addEventListener('click', () => {
 document.addEventListener('click', (e) => {
   if (!e.target.closest('.hud-search')) {
     searchResultsEl.classList.add('hidden');
+    hudSearchEl.classList.remove('open');
   }
 });
 

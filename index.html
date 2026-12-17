@@ -2,7 +2,10 @@
 <html lang="id">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
     <title>Lili 3D — I Love You dalam 681 Bahasa</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -44,26 +47,35 @@
 
     <canvas id="scene-canvas"></canvas>
 
-    <!-- Minimal "i love you" inside the app -->
-    <div class="app-love-title">i love you</div>
+    <!-- Top Bar: Minimal "i love you" + Search (never overlaps on mobile!) -->
+    <div class="hud-top">
+      <div class="app-love-title">i love you</div>
 
-    <!-- Language Search -->
-    <aside class="hud-search">
-      <div class="search-box">
-        <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-          <circle cx="11" cy="11" r="7.5" />
-          <path d="M20 20l-3.8-3.8" stroke-linecap="round" />
-        </svg>
-        <input
-          type="text"
-          id="lang-search-input"
-          placeholder="Cari bahasa atau kata... (cth: Jepang, Jawa)"
-          autocomplete="off"
-        />
-        <button id="search-clear-btn" class="icon-btn hidden" title="Hapus pencarian" aria-label="Hapus pencarian">✕</button>
-      </div>
-      <ul id="search-results" class="search-results hidden"></ul>
-    </aside>
+      <aside class="hud-search" id="hud-search">
+        <button id="mobile-search-toggle" class="mobile-search-toggle" title="Cari bahasa" aria-label="Cari bahasa">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="7.5" />
+            <path d="M20 20l-3.8-3.8" stroke-linecap="round" />
+          </svg>
+        </button>
+
+        <div class="search-box" id="search-box">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <circle cx="11" cy="11" r="7.5" />
+            <path d="M20 20l-3.8-3.8" stroke-linecap="round" />
+          </svg>
+          <input
+            type="text"
+            id="lang-search-input"
+            placeholder="Cari bahasa... (Jepang, Jawa)"
+            autocomplete="off"
+            enterkeyhint="search"
+          />
+          <button id="search-clear-btn" class="icon-btn hidden" title="Hapus pencarian" aria-label="Hapus pencarian">✕</button>
+        </div>
+        <ul id="search-results" class="search-results hidden"></ul>
+      </aside>
+    </div>
 
     <!-- Hover / Selected Language Tooltip Card -->
     <div id="phrase-card" class="phrase-card hidden" aria-live="polite">
@@ -76,17 +88,17 @@
 
     <!-- Bottom Controls -->
     <nav class="hud-controls" aria-label="Kontrol 3D">
-      <button id="btn-scroll-mode" class="ctrl-btn active" title="Ganti fungsi scroll mouse/trackpad">
+      <button id="btn-scroll-mode" class="ctrl-btn active desktop-only" title="Ganti fungsi scroll mouse/trackpad">
         <span class="ctrl-dot"></span>
         <span id="scroll-mode-label">Scroll: Jelajah ↕↔</span>
       </button>
 
       <button id="btn-glow-mode" class="ctrl-btn active" title="Nyalakan atau matikan pendaran cahaya">
-        <span id="glow-mode-label">Cahaya: Aktif</span>
+        <span id="glow-mode-label">Cahaya</span>
       </button>
 
       <button id="btn-autorotate" class="ctrl-btn active" title="Putar otomatis">
-        <span>Auto-Putar</span>
+        <span>Putar</span>
       </button>
 
       <div class="ctrl-divider"></div>
@@ -96,15 +108,23 @@
       <button id="btn-reset" class="ctrl-btn" title="Reset posisi kamera">Reset</button>
     </nav>
 
-    <!-- Subtle Navigation Guide -->
-    <footer class="hud-hint">
+    <!-- Subtle Navigation Guide (Desktop & Mobile specific) -->
+    <footer class="hud-hint desktop-hint">
       <span>Geser: Putar 3D</span>
       <span class="sep">·</span>
-      <span>Klik Kanan / 2 Jari: Geser Posisi</span>
+      <span>Klik Kanan: Geser Posisi</span>
       <span class="sep">·</span>
-      <span>Scroll ↕↔ / Panah: Jelajah &amp; Putar</span>
+      <span>Scroll ↕↔ / Panah: Jelajah</span>
       <span class="sep">·</span>
-      <span>Zoom / Klik Kata: Baca Detail</span>
+      <span>Klik Kata: Baca Detail</span>
+    </footer>
+
+    <footer class="hud-hint mobile-hint">
+      <span>1 Jari: Putar</span>
+      <span class="sep">·</span>
+      <span>2 Jari: Zoom &amp; Geser</span>
+      <span class="sep">·</span>
+      <span>Ketuk Kata: Baca</span>
     </footer>
 
     <script type="module" src="/src/main.js"></script>

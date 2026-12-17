@@ -123,14 +123,18 @@ export async function createDensePetalTypographyTextureAsync(
   isOuter,
   languages,
   startCursor = 0,
-  onLayerProgress = null
+  onLayerProgress = null,
+  resolutionScale = 1
 ) {
   const W = 1280;
   const H = 2400;
   const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
+  canvas.width = Math.round(W * resolutionScale);
+  canvas.height = Math.round(H * resolutionScale);
   const ctx = canvas.getContext('2d');
+  if (resolutionScale !== 1) {
+    ctx.scale(resolutionScale, resolutionScale);
+  }
 
   // 100% TRANSPARENT CANVAS — ZERO solid fill!
   ctx.clearRect(0, 0, W, H);
@@ -389,13 +393,16 @@ export async function createDensePetalTypographyTextureAsync(
  * Generates an ULTRA-DENSE pure-typography CanvasTexture for a lance-shaped Lily leaf
  * matching the blue-white floral harmony (rich cerulean-sapphire center + crisp white borders).
  */
-export function createDenseLeafTypographyTexture(leafIndex, languages, startCursor = 0) {
+export function createDenseLeafTypographyTexture(leafIndex, languages, startCursor = 0, resolutionScale = 1) {
   const W = 640;
   const H = 1536;
   const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
+  canvas.width = Math.round(W * resolutionScale);
+  canvas.height = Math.round(H * resolutionScale);
   const ctx = canvas.getContext('2d');
+  if (resolutionScale !== 1) {
+    ctx.scale(resolutionScale, resolutionScale);
+  }
 
   ctx.clearRect(0, 0, W, H);
   ctx.textBaseline = 'middle';
