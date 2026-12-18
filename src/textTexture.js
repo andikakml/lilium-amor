@@ -740,12 +740,12 @@ export function createSoftGlowTexture() {
 }
 
 /**
- * Generates a single 1024x1024 crisp 4x16 texture atlas containing 64 diverse
- * "I love you" world phrases used for the soaring scattered-words intro animation.
+ * Generates a crisp 2048x2048 transparent 8x32 texture atlas containing 256 complete,
+ * unclipped "I love you" world phrases with zero background boxes for the flying-words intro.
  */
 export function createSwirlPhraseAtlasTexture(languages) {
-  const cols = 4;
-  const rows = 16;
+  const cols = 8;
+  const rows = 32;
   const cellW = 256;
   const cellH = 64;
   const W = cols * cellW;
@@ -769,18 +769,18 @@ export function createSwirlPhraseAtlasTexture(languages) {
     const cx = col * cellW + cellW * 0.5;
     const cy = row * cellH + cellH * 0.5;
 
-    let fontSize = 32;
+    let fontSize = 31;
     while (fontSize > 14) {
       ctx.font = `700 ${fontSize}px ${FONT_STACK}`;
-      if (ctx.measureText(langData.text).width <= cellW - 22) break;
+      if (ctx.measureText(langData.text).width <= cellW - 28) break;
       fontSize -= 2;
     }
 
-    const isWhite = i % 3 !== 0;
+    // Pure transparent crisp white lettering (tinted cleanly in shader into white & cerulean blue!)
     ctx.save();
-    ctx.shadowColor = isWhite ? '#60a5fa' : '#2563eb';
-    ctx.shadowBlur = 10;
-    ctx.fillStyle = isWhite ? '#ffffff' : '#93c5fd';
+    ctx.shadowColor = 'rgba(96, 165, 250, 0.75)';
+    ctx.shadowBlur = 9;
+    ctx.fillStyle = '#ffffff';
     ctx.fillText(langData.text, cx, cy);
     ctx.restore();
   }
@@ -788,6 +788,8 @@ export function createSwirlPhraseAtlasTexture(languages) {
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 8;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
   texture.needsUpdate = true;
   return { texture, cols, rows };
 }

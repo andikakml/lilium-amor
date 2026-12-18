@@ -7,6 +7,8 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import './style.css';
 import { LOVE_LANGUAGES } from './languages.js';
 import {
+  getPetalHalfWidthRatio,
+  getLeafHalfWidthRatio,
   evaluatePetalPoint,
   evaluatePetalNormal,
   createProportionalPetalGeometry,
@@ -16,8 +18,6 @@ import {
   evaluateLeafNormal,
   createProportionalLeafGeometry,
   createLeafHighlightPatchGeometry,
-  prepareGridTileAssemblyGeometry,
-  prepareChunkAssemblyGeometry,
 } from './lilyGeometry.js';
 import {
   createDensePetalTypographyTextureAsync,
@@ -223,179 +223,448 @@ const primaryHitboxByLang = new Map();
 let uniqueSearchEntries = [];
 let ambientStars = null;
 
-// --- GPU Scattered-Words -> Solid Lily Formation Shader Engine ---
-// uAssemble: 0.0 = all phrase tiles scattered widely in 3D space -> 1.0 = seamlessly fused solid lily!
-const assemblyUniform = { value: 0.0 };
+// --- Silky Calligraphic Frontier Fusion: Flying Sentences Weave the 100% Neat 3D Lily! ---
+// uBloom sweeps smoothly from -0.12 -> 1.18; every pixel behind the glowing frontier is
+// 100% neat, depth-sorted HD typography right from the first frame — ZERO messy pile, ZERO snap!
+const bloomUniform = { value: -0.14 };
+const swarmProgressUniform = { value: 0.0 };
 let assemblyActive = false;
 let assemblyStartTime = 0;
-const ASSEMBLY_DURATION_MS = 4100;
+const ASSEMBLY_DURATION_MS = 4800;
 
-function applyAssemblyShader(material) {
-  material.customProgramCacheKey = () => 'lily-assemble-v1';
+let flyingSwarmMesh = null;
+const solidLilyParts = [];
+
+function applyOrganicBloomShader(material, useAxisX = false) {
+  material.customProgramCacheKey = () => (useAxisX ? 'lily-frontier-x-v4' : 'lily-frontier-y-v4');
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.uAssemble = assemblyUniform;
+    shader.uniforms.uBloom = bloomUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
-        uniform float uAssemble;
-        attribute vec3 aTileCenter;
-        attribute vec3 aScatterPos;
-        attribute vec3 aScatterAxis;
-        attribute vec3 aAnimParams;
-
-        vec3 rotateAroundAxis(vec3 v, vec3 axis, float angle) {
-          float c = cos(angle);
-          float s = sin(angle);
-          return v * c + cross(axis, v) * s + axis * dot(axis, v) * (1.0 - c);
-        }`
+        varying float vGrowCoord;
+        varying vec2 vRawUv;`
       )
       .replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-        float asmDelay = aAnimParams.x;
-        float asmLocalT = clamp((uAssemble - asmDelay) / max(0.001, 1.0 - asmDelay), 0.0, 1.0);
-        float asmInv = 1.0 - asmLocalT;
-        float asmEase = 1.0 - asmInv * asmInv * asmInv * asmInv * asmInv;
-        float asmScatter = 1.0 - asmEase;
+        '#include <uv_vertex>',
+        `#include <uv_vertex>
+        vRawUv = uv;
+        vGrowCoord = ${useAxisX ? 'uv.x' : 'uv.y'};`
+      );
 
-        if (asmScatter > 0.0001) {
-          vec3 asmLocalOff = transformed - aTileCenter;
-          asmLocalOff = rotateAroundAxis(asmLocalOff, aScatterAxis, aAnimParams.z * asmScatter);
-          asmLocalOff *= (1.0 + 0.42 * asmScatter);
-
-          vec3 asmCenter = mix(aTileCenter, aScatterPos, asmScatter);
-          float asmSwirl = aAnimParams.y * asmScatter * asmScatter;
-          float asmCs = cos(asmSwirl);
-          float asmSn = sin(asmSwirl);
-          asmCenter = vec3(
-            asmCenter.x * asmCs - asmCenter.z * asmSn,
-            asmCenter.y + sin(asmScatter * 3.14159265) * 1.15,
-            asmCenter.x * asmSn + asmCenter.z * asmCs
-          );
-
-          transformed = asmCenter + asmLocalOff;
-        }`
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uBloom;
+        varying float vGrowCoord;
+        varying vec2 vRawUv;`
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `if (uBloom < 1.14) {
+          float waveNoise = 0.05 * sin(vRawUv.x * 24.0 + vRawUv.y * 9.0)
+                          + 0.028 * cos(vRawUv.x * 52.0 - vRawUv.y * 21.0);
+          float edgeDist = uBloom - (clamp(vGrowCoord, 0.0, 1.0) + waveNoise);
+          if (edgeDist < 0.0) discard;
+          // Luminous cerulean-white fusion shimmer right along the weaving frontier where sentences land
+          float edgeFade = smoothstep(1.14, 0.90, uBloom);
+          float fusionGlow = exp(-edgeDist * 14.0) * edgeFade;
+          outgoingLight += vec3(0.45, 0.82, 1.0) * fusionGlow * 1.15;
+        }
+        #include <opaque_fragment>`
       );
   };
 }
 
-// --- Soaring Hero "I Love You" Phrase Swarm (makes scattered phrases unmistakably readable mid-flight!) ---
-let swirlHeroGroup = null;
-const swirlHeroItems = [];
+function sampleLilyPetalRGB(normU, v, isOuter) {
+  const absU = Math.min(1, Math.abs(normU));
+  const streakWave =
+    0.5 +
+    0.26 * Math.sin(normU * 30.0 + v * 2.0) +
+    0.16 * Math.sin(normU * 66.0 - v * 3.2) +
+    0.10 * Math.cos(normU * 112.0 + v * 1.5);
 
-function buildHeroSwirlPhrases() {
+  const borderEdge = 0.64 + (streakWave - 0.5) * 0.22;
+  const radialBlue = Math.max(0, Math.min(1, 1 - Math.pow(absU / Math.max(0.2, borderEdge), 2.15)));
+  const baseRamp = Math.max(0, Math.min(1, (v - 0.06) / 0.18));
+  const tipFade = Math.max(0, Math.min(1, (0.95 - v) / 0.24));
+  let blueAmt = radialBlue * baseRamp * Math.max(tipFade, 0.12) * (0.72 + 0.46 * streakWave) * (isOuter ? 1.04 : 0.96);
+  blueAmt = Math.max(0, Math.min(1, blueAmt));
+
+  const cWhite = new THREE.Color('#ffffff');
+  const cSky = new THREE.Color('#6ba7e8');
+  const cCobalt = new THREE.Color('#1d56b8');
+  const out = new THREE.Color();
+  if (blueAmt < 0.42) {
+    out.copy(cWhite).lerp(cSky, blueAmt / 0.42);
+  } else {
+    out.copy(cSky).lerp(cCobalt, (blueAmt - 0.42) / 0.58);
+  }
+  return out;
+}
+
+/**
+ * Builds ONE single-draw-call GPU BufferGeometry of 680 crisp, complete, unclipped
+ * "I love you" sentences timed to swirl gracefully INTO the exact advancing weaving
+ * frontier (uBloom) of every petal, leaf, stem, and stamen — dissolving into light
+ * as the 100% neat HD lily weaves itself seamlessly right behind them!
+ */
+function buildFlyingSentenceSwarm(leafConfigs) {
   const { texture, cols, rows } = createSwirlPhraseAtlasTexture(LOVE_LANGUAGES);
-  swirlHeroGroup = new THREE.Group();
-  lilyRoot.add(swirlHeroGroup);
-
-  const count = 110;
   const totalCells = cols * rows;
 
+  const rand = (s) => {
+    const x = Math.sin(s * 127.1 + 311.7) * 43758.5453;
+    return x - Math.floor(x);
+  };
+
+  const targets = [];
+  const bloomTiltAxis = new THREE.Vector3(1, 0, 0);
+  const bloomTiltAngle = 0.22;
+
+  // 1. 480 crisp sentences converging along the advancing frontier of all 6 petals (80 per petal)
+  for (let pIdx = 0; pIdx < 6; pIdx++) {
+    const isOuter = pIdx % 2 === 1;
+    const perPetal = 80;
+    const maxPetalHalfW = isOuter ? 1.44 : 1.68;
+
+    for (let j = 0; j < perPetal; j++) {
+      const seed = pIdx * 2000 + j * 19 + 7;
+      const v = 0.04 + ((j + rand(seed + 1) * 0.7) / perPetal) * 0.92;
+      const u = (rand(seed + 2) * 2 - 1) * 0.78; // Strictly inside petal width (zero overhang!)
+
+      const pt = evaluatePetalPoint(u, v, isOuter, pIdx, 0.02);
+      const ptU = evaluatePetalPoint(Math.max(-1, u - 0.05), v, isOuter, pIdx, 0.02);
+      const ptV = evaluatePetalPoint(u, Math.min(1, v + 0.04), isOuter, pIdx, 0.02);
+
+      const right = ptU.sub(pt).normalize();
+      const up = ptV.sub(pt).normalize();
+      if (right.lengthSq() < 0.01) right.set(1, 0, 0);
+      if (up.lengthSq() < 0.01) up.set(0, 1, 0);
+
+      pt.applyAxisAngle(bloomTiltAxis, bloomTiltAngle);
+      right.applyAxisAngle(bloomTiltAxis, bloomTiltAngle);
+      up.applyAxisAngle(bloomTiltAxis, bloomTiltAngle);
+
+      // Clamp sentence size cleanly to petal width at height v so nothing ever sticks out!
+      const localPetalW = maxPetalHalfW * getPetalHalfWidthRatio(v);
+      const halfW = Math.min(0.42, Math.max(0.14, localPetalW * 0.36));
+      const halfH = halfW * 0.25;
+
+      // Land at the EXACT time the glowing weaving frontier crosses v!
+      const arriveP = 0.16 + v * 0.70 + (rand(seed + 3) - 0.5) * 0.04;
+
+      targets.push({
+        pos: pt,
+        right,
+        up,
+        arriveP,
+        color: sampleLilyPetalRGB(u, v, isOuter),
+        halfW,
+        halfH,
+      });
+    }
+  }
+
+  // 2. 120 sentences converging cleanly along the 6 spiraling leaves (20 per leaf)
+  const colLeafBlue = new THREE.Color('#4a90e2');
+  const colLeafWhite = new THREE.Color('#eef6ff');
+  for (let lIdx = 0; lIdx < leafConfigs.length; lIdx++) {
+    const cfg = leafConfigs[lIdx];
+    for (let j = 0; j < 20; j++) {
+      const seed = 18000 + lIdx * 200 + j * 13;
+      const v = 0.06 + ((j + rand(seed + 1) * 0.6) / 20) * 0.88;
+      const u = (rand(seed + 2) * 2 - 1) * 0.62;
+
+      const pt = evaluateLeafPoint(u, v, cfg, 0.02);
+      const ptV = evaluateLeafPoint(u, Math.min(1, v + 0.05), cfg, 0.02);
+      const right = ptV.sub(pt).normalize();
+      const up = new THREE.Vector3(0, 1, 0).cross(right).normalize();
+      if (up.lengthSq() < 0.01) up.set(0, 1, 0);
+
+      const localLeafW = cfg.maxHalfWidth * getLeafHalfWidthRatio(v);
+      const halfW = Math.min(0.32, Math.max(0.12, localLeafW * 0.55));
+      const halfH = halfW * 0.25;
+      const arriveP = 0.16 + v * 0.70 + (rand(seed + 3) - 0.5) * 0.04;
+
+      targets.push({
+        pos: pt,
+        right,
+        up,
+        arriveP,
+        color: new THREE.Color().copy(colLeafBlue).lerp(colLeafWhite, Math.abs(u) > 0.45 || v > 0.75 ? 0.8 : 0.2),
+        halfW,
+        halfH,
+      });
+    }
+  }
+
+  // 3. 44 sentences weaving along the slender S-curved stem (oriented lengthwise!)
+  const colStemA = new THREE.Color('#3b82d6');
+  const colStemB = new THREE.Color('#bae6fd');
+  for (let j = 0; j < 44; j++) {
+    const seed = 32000 + j * 17;
+    const t = 0.02 + (j / 43) * 0.96;
+    const pt = evaluateStemPoint(t);
+    const ptNext = evaluateStemPoint(Math.min(1, t + 0.03));
+    const right = ptNext.sub(pt).normalize(); // Lengthwise along stem!
+    const a = j * 1.4;
+    const up = new THREE.Vector3(Math.cos(a), 0, Math.sin(a)).normalize();
+
+    targets.push({
+      pos: pt,
+      right,
+      up,
+      arriveP: 0.14 + t * 0.68,
+      color: new THREE.Color().copy(colStemA).lerp(colStemB, rand(seed + 1)),
+      halfW: 0.24,
+      halfH: 0.06,
+    });
+  }
+
+  // 4. 36 sentences weaving along the slender white pistil & 6 stamens
+  const colStamen = new THREE.Color('#ffffff');
+  for (let j = 0; j < 36; j++) {
+    const seed = 42000 + j * 11;
+    const s = j % 6;
+    const frac = 0.08 + (Math.floor(j / 6) / 6) * 0.88;
+    const angle = s * (Math.PI / 3) + Math.PI / 6;
+    const pt = new THREE.Vector3(
+      Math.cos(angle) * (0.07 + frac * 1.05),
+      0.14 + frac * 2.25,
+      Math.sin(angle) * (0.07 + frac * 1.05)
+    );
+    pt.applyAxisAngle(bloomTiltAxis, bloomTiltAngle);
+
+    targets.push({
+      pos: pt,
+      right: new THREE.Vector3(0, 1, 0),
+      up: new THREE.Vector3(-Math.sin(angle), 0, Math.cos(angle)),
+      arriveP: 0.16 + frac * 0.68,
+      color: colStamen,
+      halfW: 0.20,
+      halfH: 0.05,
+    });
+  }
+
+  const count = targets.length;
+  const positions = new Float32Array(count * 4 * 3);
+  const uvs = new Float32Array(count * 4 * 2);
+  const aStartPos = new Float32Array(count * 4 * 3);
+  const aDestPos = new Float32Array(count * 4 * 3);
+  const aDestRight = new Float32Array(count * 4 * 3);
+  const aDestUp = new Float32Array(count * 4 * 3);
+  const aStartAngles = new Float32Array(count * 4 * 3);
+  const aColor = new Float32Array(count * 4 * 3);
+  const aParams = new Float32Array(count * 4 * 4);
+  const indices = new Uint32Array(count * 6);
+
+  const uvPadX = 2.5 / (cols * 256);
+  const uvPadY = 2.5 / (rows * 64);
+
   for (let i = 0; i < count; i++) {
+    const t = targets[i];
+    const seed = 9000 + i * 23;
     const cellIdx = i % totalCells;
     const col = cellIdx % cols;
     const row = Math.floor(cellIdx / cols);
 
-    const planeGeo = new THREE.PlaneGeometry(1.45, 0.36);
-    const uvAttr = planeGeo.getAttribute('uv');
-    const u0 = col / cols;
-    const u1 = (col + 1) / cols;
-    // Flip Y for canvas top-down row order
-    const v1 = 1 - row / rows;
-    const v0 = 1 - (row + 1) / rows;
-    uvAttr.setXY(0, u0, v1);
-    uvAttr.setXY(1, u1, v1);
-    uvAttr.setXY(2, u0, v0);
-    uvAttr.setXY(3, u1, v0);
-    uvAttr.needsUpdate = true;
+    const u0 = col / cols + uvPadX;
+    const u1 = (col + 1) / cols - uvPadX;
+    const v1 = 1 - row / rows - uvPadY;
+    const v0 = 1 - (row + 1) / rows + uvPadY;
 
-    const mat = new THREE.MeshBasicMaterial({
-      map: texture,
-      transparent: true,
-      opacity: 0.96,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
+    // Wide spherical cosmic scatter around the viewer
+    const radius = 6.8 + rand(seed + 1) * 11.5;
+    const theta = rand(seed + 2) * Math.PI * 2;
+    const phi = Math.acos(2 * rand(seed + 3) - 1);
+    const sx = Math.sin(phi) * Math.cos(theta) * radius;
+    const sy = Math.cos(phi) * radius * 0.76 + 1.0;
+    const sz = Math.sin(phi) * Math.sin(theta) * radius;
 
-    const mesh = new THREE.Mesh(planeGeo, mat);
-    mesh.frustumCulled = false;
+    const angX = (rand(seed + 4) - 0.5) * 2.2;
+    const angY = (rand(seed + 5) - 0.5) * 3.8;
+    const angZ = (rand(seed + 6) - 0.5) * 1.2;
 
-    // Destination right inside one of the 6 lily petals
-    const pIdx = i % 6;
-    const isOuter = pIdx % 2 === 1;
-    const uTarget = ((i * 37) % 100) / 50 - 1;
-    const vTarget = 0.14 + (((i * 53) % 100) / 100) * 0.78;
-    const destPos = evaluatePetalPoint(uTarget * 0.85, vTarget, isOuter, pIdx, 0.05);
-    destPos.applyAxisAngle(new THREE.Vector3(1, 0, 0), 0.22);
+    const swirl = (rand(seed + 7) > 0.5 ? 1 : -1) * (1.0 + rand(seed + 8) * 1.6);
+    const arcLift = 0.35 + rand(seed + 9) * 1.2;
 
-    // Wide scattered cosmic start position swirling around viewer
-    const radius = 6.2 + ((i * 71) % 100) / 100 * 10.5;
-    const theta = (i / count) * Math.PI * 2 * 3.7;
-    const phi = Math.acos(2 * (((i * 29) % 100) / 100) - 1);
-    const startPos = new THREE.Vector3(
-      Math.sin(phi) * Math.cos(theta) * radius,
-      Math.cos(phi) * radius * 0.78 + 1.4,
-      Math.sin(phi) * Math.sin(theta) * radius
-    );
+    const corners = [
+      [-t.halfW, t.halfH, u0, v1],
+      [t.halfW, t.halfH, u1, v1],
+      [-t.halfW, -t.halfH, u0, v0],
+      [t.halfW, -t.halfH, u1, v0],
+    ];
 
-    const startRot = new THREE.Euler(
-      (((i * 19) % 100) / 100 - 0.5) * 2.2,
-      (((i * 43) % 100) / 100 - 0.5) * 3.1,
-      (((i * 61) % 100) / 100 - 0.5) * 1.4
-    );
+    const vBase = i * 4;
+    for (let c = 0; c < 4; c++) {
+      const vi = vBase + c;
+      const i3 = vi * 3;
+      const i2 = vi * 2;
+      const i4 = vi * 4;
 
-    swirlHeroGroup.add(mesh);
-    swirlHeroItems.push({
-      mesh,
-      mat,
-      startPos,
-      destPos,
-      startRot,
-      delay: (((i * 17) % 100) / 100) * 0.22,
-      swirl: (i % 2 === 0 ? 1 : -1) * (1.3 + (((i * 31) % 100) / 100) * 1.8),
-      baseScale: 0.78 + (((i * 13) % 100) / 100) * 0.72,
-    });
+      positions[i3] = corners[c][0];
+      positions[i3 + 1] = corners[c][1];
+      positions[i3 + 2] = 0;
+
+      uvs[i2] = corners[c][2];
+      uvs[i2 + 1] = corners[c][3];
+
+      aStartPos[i3] = sx;
+      aStartPos[i3 + 1] = sy;
+      aStartPos[i3 + 2] = sz;
+
+      aDestPos[i3] = t.pos.x;
+      aDestPos[i3 + 1] = t.pos.y;
+      aDestPos[i3 + 2] = t.pos.z;
+
+      aDestRight[i3] = t.right.x;
+      aDestRight[i3 + 1] = t.right.y;
+      aDestRight[i3 + 2] = t.right.z;
+
+      aDestUp[i3] = t.up.x;
+      aDestUp[i3 + 1] = t.up.y;
+      aDestUp[i3 + 2] = t.up.z;
+
+      aStartAngles[i3] = angX;
+      aStartAngles[i3 + 1] = angY;
+      aStartAngles[i3 + 2] = angZ;
+
+      aColor[i3] = t.color.r;
+      aColor[i3 + 1] = t.color.g;
+      aColor[i3 + 2] = t.color.b;
+
+      aParams[i4] = t.arriveP;
+      aParams[i4 + 1] = swirl;
+      aParams[i4 + 2] = arcLift;
+      aParams[i4 + 3] = 0;
+    }
+
+    const idxBase = i * 6;
+    indices[idxBase] = vBase;
+    indices[idxBase + 1] = vBase + 2;
+    indices[idxBase + 2] = vBase + 1;
+    indices[idxBase + 3] = vBase + 1;
+    indices[idxBase + 4] = vBase + 2;
+    indices[idxBase + 5] = vBase + 3;
   }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setAttribute('aStartPos', new THREE.BufferAttribute(aStartPos, 3));
+  geo.setAttribute('aDestPos', new THREE.BufferAttribute(aDestPos, 3));
+  geo.setAttribute('aDestRight', new THREE.BufferAttribute(aDestRight, 3));
+  geo.setAttribute('aDestUp', new THREE.BufferAttribute(aDestUp, 3));
+  geo.setAttribute('aStartAngles', new THREE.BufferAttribute(aStartAngles, 3));
+  geo.setAttribute('aColor', new THREE.BufferAttribute(aColor, 3));
+  geo.setAttribute('aParams', new THREE.BufferAttribute(aParams, 4));
+  geo.setIndex(new THREE.BufferAttribute(indices, 1));
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uProgress: swarmProgressUniform,
+      uAtlas: { value: texture },
+    },
+    vertexShader: `
+      uniform float uProgress;
+      attribute vec3 aStartPos;
+      attribute vec3 aDestPos;
+      attribute vec3 aDestRight;
+      attribute vec3 aDestUp;
+      attribute vec3 aStartAngles;
+      attribute vec3 aColor;
+      attribute vec4 aParams;
+
+      varying vec2 vUv;
+      varying float vAlpha;
+      varying vec3 vColor;
+
+      vec3 rotX(vec3 v, float a) {
+        float c = cos(a), s = sin(a);
+        return vec3(v.x, v.y * c - v.z * s, v.y * s + v.z * c);
+      }
+      vec3 rotY(vec3 v, float a) {
+        float c = cos(a), s = sin(a);
+        return vec3(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
+      }
+      vec3 rotZ(vec3 v, float a) {
+        float c = cos(a), s = sin(a);
+        return vec3(v.x * c - v.y * s, v.x * s + v.y * c, v.z);
+      }
+
+      void main() {
+        vUv = uv;
+        vColor = aColor;
+
+        // Each sentence flies smoothly in and lands RIGHT at the glowing frontier (arriveP),
+        // then melts seamlessly into the newly woven HD petal — ZERO messy pileup!
+        float arriveP = aParams.x;
+        float startP = max(0.0, arriveP - 0.42);
+        float localT = clamp((uProgress - startP) / max(0.01, arriveP - startP), 0.0, 1.0);
+
+        float hermite = localT * localT * (3.0 - 2.0 * localT);
+        float inv = 1.0 - localT;
+        float easeOut = 1.0 - inv * inv * inv;
+        float arrived = mix(hermite, easeOut, 0.5);
+        float scatter = 1.0 - arrived;
+
+        // Graceful curved vortex flight into exact petal contour point
+        vec3 center = mix(aDestPos, aStartPos, scatter);
+        float swirl = aParams.y * scatter * scatter;
+        float cs = cos(swirl);
+        float sn = sin(swirl);
+        center = vec3(
+          center.x * cs - center.z * sn,
+          center.y + sin(scatter * 3.14159265) * aParams.z,
+          center.x * sn + center.z * cs
+        );
+
+        // Large & legible while soaring in space, gracefully tapering into the glowing frontier as it merges
+        float sizeScale = 0.65 + 1.45 * scatter;
+        vec3 localOff = (aDestRight * position.x + aDestUp * position.y) * sizeScale;
+        if (scatter > 0.001) {
+          localOff = rotZ(localOff, aStartAngles.z * scatter);
+          localOff = rotX(localOff, aStartAngles.x * scatter);
+          localOff = rotY(localOff, aStartAngles.y * scatter + swirl * 0.45);
+        }
+
+        // Smooth fade-in while scattered, then melt effortlessly into the glowing weaving edge upon arrival
+        float fadeIn = smoothstep(0.0, 0.06, uProgress);
+        float meltIntoFrontier = 1.0 - smoothstep(0.76, 1.0, localT);
+        vAlpha = fadeIn * meltIntoFrontier;
+
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(center + localOff, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uAtlas;
+      varying vec2 vUv;
+      varying float vAlpha;
+      varying vec3 vColor;
+
+      void main() {
+        vec4 tex = texture2D(uAtlas, vUv);
+        if (tex.a < 0.03 || vAlpha < 0.01) discard;
+        gl_FragColor = vec4(vColor * tex.rgb, tex.a * vAlpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
+  flyingSwarmMesh = new THREE.Mesh(geo, mat);
+  flyingSwarmMesh.frustumCulled = false;
+  flyingSwarmMesh.renderOrder = 18;
+  lilyRoot.add(flyingSwarmMesh);
 }
 
-function updateHeroSwirlPhrases(progress) {
-  if (!swirlHeroGroup) return;
-  if (progress >= 0.97) {
-    swirlHeroGroup.visible = false;
-    return;
-  }
-  swirlHeroGroup.visible = true;
-
-  for (const item of swirlHeroItems) {
-    const localT = THREE.MathUtils.clamp((progress - item.delay) / Math.max(0.01, 0.92 - item.delay), 0, 1);
-    const inv = 1 - localT;
-    const ease = 1 - inv * inv * inv * inv;
-    const scatter = 1 - ease;
-
-    // Spiral inward from cosmic startPos -> lily petal destPos
-    const x = THREE.MathUtils.lerp(item.destPos.x, item.startPos.x, scatter);
-    const y = THREE.MathUtils.lerp(item.destPos.y, item.startPos.y, scatter) + Math.sin(scatter * Math.PI) * 0.9;
-    const z = THREE.MathUtils.lerp(item.destPos.z, item.startPos.z, scatter);
-
-    const swirl = item.swirl * scatter * scatter;
-    const cs = Math.cos(swirl);
-    const sn = Math.sin(swirl);
-
-    item.mesh.position.set(x * cs - z * sn, y, x * sn + z * cs);
-    item.mesh.rotation.set(
-      item.startRot.x * scatter,
-      item.startRot.y * scatter + swirl * 0.5,
-      item.startRot.z * scatter
-    );
-
-    const scale = item.baseScale * (0.35 + 0.85 * scatter);
-    item.mesh.scale.setScalar(scale);
-
-    // Smoothly dissolve right as each soaring phrase merges into the solid petal tapestry!
-    const fadeOut = 1 - THREE.MathUtils.smoothstep(localT, 0.62, 0.96);
-    const fadeIn = THREE.MathUtils.smoothstep(progress, 0.0, 0.06);
-    item.mat.opacity = 0.95 * fadeOut * fadeIn;
+function setSolidLilyVisible(visible) {
+  for (const part of solidLilyParts) {
+    part.visible = visible;
   }
 }
 
@@ -410,21 +679,22 @@ function startFormationAnimation() {
   velPolar = 0;
   velZoom = 0;
 
-  // Position camera slightly wider for an awe-inspiring view of the swirling galaxy of phrases,
-  // then glide gracefully inward as the 681-language lily blooms together!
   const pose = getDefaultCameraPose();
-  const wideStartPos = pose.pos.clone().multiplyScalar(1.22);
-  wideStartPos.y += 0.9;
+  const wideStartPos = pose.pos.clone().multiplyScalar(1.2);
+  wideStartPos.y += 0.8;
   camera.position.copy(wideStartPos);
   controls.target.copy(pose.target);
   controls.update();
 
-  assemblyUniform.value = 0.0;
+  swarmProgressUniform.value = 0.0;
+  bloomUniform.value = -0.14;
+  bloomGroup.scale.setScalar(1.0);
+  setSolidLilyVisible(true); // Always depth-sorted & neat — shader frontier reveals cleanly from v=0->1!
+  if (flyingSwarmMesh) flyingSwarmMesh.visible = true;
+
   assemblyActive = true;
   assemblyStartTime = performance.now();
-  updateHeroSwirlPhrases(0.0);
 
-  // Smooth camera glide-in synced with the lily assembly
   startCameraFlyTo(pose.pos, pose.target, ASSEMBLY_DURATION_MS * 0.92);
 }
 
@@ -462,18 +732,7 @@ async function buildUltraDenseTextPetalsAsync() {
 
     langCursor = nextCursor;
 
-    const rawGeo = createProportionalPetalGeometry(isOuter, pIdx, 44, 68);
-    const geo = prepareGridTileAssemblyGeometry(rawGeo, 44, 68, {
-      tileQuadsU: 4,
-      tileQuadsV: 3,
-      delayBase: isOuter ? 0.12 : 0.04,
-      delaySpan: 0.28,
-      scatterRadiusMin: 7.5,
-      scatterRadiusMax: 16.5,
-      seedOffset: pIdx + 1,
-    });
-    rawGeo.dispose();
-
+    const geo = createProportionalPetalGeometry(isOuter, pIdx, 44, 68);
     const mat = new THREE.MeshStandardMaterial({
       map: texture,
       emissiveMap: texture,
@@ -486,10 +745,10 @@ async function buildUltraDenseTextPetalsAsync() {
       depthWrite: true,
       side: THREE.DoubleSide,
     });
-    applyAssemblyShader(mat);
+    applyOrganicBloomShader(mat);
 
     const mesh = new THREE.Mesh(geo, mat);
-    mesh.frustumCulled = false;
+    solidLilyParts.push(mesh);
     const taggedHitboxes = hitboxes.map((hb) => ({
       ...hb,
       kind: 'petal',
@@ -530,6 +789,7 @@ async function buildUltraDenseTextStamensAndPistilAsync() {
 
   const centerGroup = new THREE.Group();
   bloomGroup.add(centerGroup);
+  solidLilyParts.push(centerGroup);
 
   const { texture: stamenTex, hitboxes: stamenHitboxes } = createDenseTubularTypographyTexture(
     LOVE_LANGUAGES,
@@ -548,7 +808,7 @@ async function buildUltraDenseTextStamensAndPistilAsync() {
     depthWrite: true,
     side: THREE.DoubleSide,
   });
-  applyAssemblyShader(stamenMat);
+  applyOrganicBloomShader(stamenMat, true);
 
   const { texture: antherTex, hitboxes: antherHitboxes } = createDenseTubularTypographyTexture(
     LOVE_LANGUAGES,
@@ -567,7 +827,7 @@ async function buildUltraDenseTextStamensAndPistilAsync() {
     depthWrite: true,
     side: THREE.DoubleSide,
   });
-  applyAssemblyShader(antherMat);
+  applyOrganicBloomShader(antherMat, true);
 
   otherFlowerMaterials.push(
     { mat: stamenMat, baseEmissive: 0.88 },
@@ -581,16 +841,7 @@ async function buildUltraDenseTextStamensAndPistilAsync() {
     new THREE.Vector3(-0.02, 1.85, 0.10),
     new THREE.Vector3(0.03, 2.75, 0.16),
   ]);
-  const rawPistilGeo = new THREE.TubeGeometry(pistilCurve, 32, 0.046, 12, false);
-  const pistilGeo = prepareChunkAssemblyGeometry(rawPistilGeo, {
-    trianglesPerChunk: 14,
-    delayBase: 0.02,
-    delaySpan: 0.2,
-    seedOffset: 201,
-  });
-  rawPistilGeo.dispose();
-  const pistilMesh = new THREE.Mesh(pistilGeo, stamenMat);
-  pistilMesh.frustumCulled = false;
+  const pistilMesh = new THREE.Mesh(new THREE.TubeGeometry(pistilCurve, 32, 0.046, 12, false), stamenMat);
   pistilMesh.userData = {
     kind: 'tube',
     hitboxes: stamenHitboxes,
@@ -606,16 +857,7 @@ async function buildUltraDenseTextStamensAndPistilAsync() {
   const stigmaTop = pistilCurve.getPoint(1);
   for (let i = 0; i < 3; i++) {
     const a = (i * Math.PI * 2) / 3;
-    const rawLobeGeo = new THREE.SphereGeometry(0.075, 14, 14);
-    const lobeGeo = prepareChunkAssemblyGeometry(rawLobeGeo, {
-      trianglesPerChunk: 18,
-      delayBase: 0.14,
-      delaySpan: 0.16,
-      seedOffset: 210 + i,
-    });
-    rawLobeGeo.dispose();
-    const lobe = new THREE.Mesh(lobeGeo, antherMat);
-    lobe.frustumCulled = false;
+    const lobe = new THREE.Mesh(new THREE.SphereGeometry(0.075, 14, 14), antherMat);
     lobe.scale.set(1.12, 0.82, 1.12);
     lobe.position.set(stigmaTop.x + Math.cos(a) * 0.045, stigmaTop.y + 0.025, stigmaTop.z + Math.sin(a) * 0.045);
     lobe.userData = {
@@ -645,16 +887,7 @@ async function buildUltraDenseTextStamensAndPistilAsync() {
       new THREE.Vector3(cosA * spread, heightVar, sinA * spread),
     ]);
 
-    const rawFilGeo = new THREE.TubeGeometry(curve, 26, 0.028, 10, false);
-    const filGeo = prepareChunkAssemblyGeometry(rawFilGeo, {
-      trianglesPerChunk: 14,
-      delayBase: 0.06,
-      delaySpan: 0.2,
-      seedOffset: 220 + i,
-    });
-    rawFilGeo.dispose();
-    const filMesh = new THREE.Mesh(filGeo, stamenMat);
-    filMesh.frustumCulled = false;
+    const filMesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 26, 0.028, 10, false), stamenMat);
     filMesh.userData = {
       kind: 'tube',
       hitboxes: stamenHitboxes,
@@ -667,16 +900,7 @@ async function buildUltraDenseTextStamensAndPistilAsync() {
     interactiveMeshes.push(filMesh);
 
     const tip = curve.getPoint(1);
-    const rawAntherGeo = new THREE.CapsuleGeometry(0.068, 0.28, 10, 14);
-    const antherGeo = prepareChunkAssemblyGeometry(rawAntherGeo, {
-      trianglesPerChunk: 22,
-      delayBase: 0.15,
-      delaySpan: 0.16,
-      seedOffset: 240 + i,
-    });
-    rawAntherGeo.dispose();
-    const anther = new THREE.Mesh(antherGeo, antherMat);
-    anther.frustumCulled = false;
+    const anther = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.28, 10, 14), antherMat);
     anther.position.copy(tip);
     anther.rotation.set(0.32, -angle, Math.PI * 0.42);
     anther.userData = {
@@ -699,6 +923,7 @@ async function buildUltraDenseTextStamensAndPistilAsync() {
 async function buildUltraDenseTextStemAndLeavesAsync(startCursor) {
   const stemGroup = new THREE.Group();
   lilyRoot.add(stemGroup);
+  solidLilyParts.push(stemGroup);
 
   const stemPts = [];
   for (let i = 0; i <= 40; i++) {
@@ -723,20 +948,11 @@ async function buildUltraDenseTextStemAndLeavesAsync(startCursor) {
     depthWrite: true,
     side: THREE.DoubleSide,
   });
-  applyAssemblyShader(stemMat);
+  applyOrganicBloomShader(stemMat, true);
   otherFlowerMaterials.push({ mat: stemMat, baseEmissive: 0.62 });
 
-  // Slender graceful stem (100% clickable + swirls into place!)
-  const rawStemGeo = new THREE.TubeGeometry(stemCurve, 48, 0.105, 14, false);
-  const stemGeo = prepareChunkAssemblyGeometry(rawStemGeo, {
-    trianglesPerChunk: 14,
-    delayBase: 0.0,
-    delaySpan: 0.18,
-    seedOffset: 301,
-  });
-  rawStemGeo.dispose();
-  const stemMesh = new THREE.Mesh(stemGeo, stemMat);
-  stemMesh.frustumCulled = false;
+  // Slender graceful stem
+  const stemMesh = new THREE.Mesh(new THREE.TubeGeometry(stemCurve, 48, 0.105, 14, false), stemMat);
   stemMesh.userData = {
     kind: 'tube',
     hitboxes: stemHitboxes,
@@ -749,16 +965,7 @@ async function buildUltraDenseTextStemAndLeavesAsync(startCursor) {
   interactiveMeshes.push(stemMesh);
 
   // Subtle calyx receptacle seamlessly uniting the tilted bloom base & stem
-  const rawCalyxGeo = new THREE.CylinderGeometry(0.24, 0.11, 0.42, 16, 1, true);
-  const calyxGeo = prepareChunkAssemblyGeometry(rawCalyxGeo, {
-    trianglesPerChunk: 8,
-    delayBase: 0.02,
-    delaySpan: 0.14,
-    seedOffset: 309,
-  });
-  rawCalyxGeo.dispose();
-  const calyxMesh = new THREE.Mesh(calyxGeo, stemMat);
-  calyxMesh.frustumCulled = false;
+  const calyxMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.11, 0.42, 16, 1, true), stemMat);
   calyxMesh.position.set(0, -0.1, 0);
   calyxMesh.userData = {
     kind: 'tube',
@@ -769,12 +976,13 @@ async function buildUltraDenseTextStemAndLeavesAsync(startCursor) {
     targetMat: stemMat,
   };
   bloomGroup.add(calyxMesh);
+  solidLilyParts.push(calyxMesh);
   interactiveMeshes.push(calyxMesh);
 
   updateLoadingUI(83);
   await yieldToFrame();
 
-  // 6 Sleek, Harmoniously Proportioned Spiraling Lily Leaves (all 100% clickable + swirl into place!)
+  // 6 Sleek, Harmoniously Proportioned Spiraling Lily Leaves
   const leafConfigs = [
     { stemT: 0.20, angle: 0.45, length: 2.85, maxHalfWidth: 0.42, droop: 0.92 },
     { stemT: 0.32, angle: 2.25, length: 3.25, maxHalfWidth: 0.46, droop: 1.08 },
@@ -795,18 +1003,7 @@ async function buildUltraDenseTextStemAndLeavesAsync(startCursor) {
     );
     cursor = nextCursor;
 
-    const rawLeafGeo = createProportionalLeafGeometry(cfg, 18, 40);
-    const geo = prepareGridTileAssemblyGeometry(rawLeafGeo, 18, 40, {
-      tileQuadsU: 3,
-      tileQuadsV: 4,
-      delayBase: 0.08 + idx * 0.02,
-      delaySpan: 0.24,
-      scatterRadiusMin: 7.0,
-      scatterRadiusMax: 15.0,
-      seedOffset: 400 + idx,
-    });
-    rawLeafGeo.dispose();
-
+    const geo = createProportionalLeafGeometry(cfg, 18, 40);
     const mat = new THREE.MeshStandardMaterial({
       map: texture,
       emissiveMap: texture,
@@ -818,7 +1015,7 @@ async function buildUltraDenseTextStemAndLeavesAsync(startCursor) {
       depthWrite: true,
       side: THREE.DoubleSide,
     });
-    applyAssemblyShader(mat);
+    applyOrganicBloomShader(mat);
     otherFlowerMaterials.push({ mat, baseEmissive: 0.64 });
 
     const taggedLeafHitboxes = leafHitboxes.map((hb) => ({
@@ -830,7 +1027,6 @@ async function buildUltraDenseTextStemAndLeavesAsync(startCursor) {
     }));
 
     const leafMesh = new THREE.Mesh(geo, mat);
-    leafMesh.frustumCulled = false;
     leafMesh.userData = {
       kind: 'leaf',
       leafIndex: idx,
@@ -844,6 +1040,8 @@ async function buildUltraDenseTextStemAndLeavesAsync(startCursor) {
     updateLoadingUI(84 + ((idx + 1) / leafConfigs.length) * 10);
     await yieldToFrame();
   }
+
+  return leafConfigs;
 }
 
 // --- 4. Subtle Ambient Blue & White Starlight Backdrop ---
@@ -1587,16 +1785,24 @@ function animate() {
   requestAnimationFrame(animate);
   const t = clock.getElapsedTime();
 
-  // Drive the post-loading Scattered Words -> Solid 3D Lily Formation Animation!
+  // Drive the silky 60 FPS Calligraphic Frontier Fusion Animation (100% neat from pixel 1!)
   if (assemblyActive) {
     const elapsed = performance.now() - assemblyStartTime;
     const p = Math.min(1, elapsed / ASSEMBLY_DURATION_MS);
-    assemblyUniform.value = p;
-    updateHeroSwirlPhrases(p);
+    swarmProgressUniform.value = p;
+
+    // Frontier sweeps smoothly from v=-0.12 (pre-base) -> v=1.0 (tips) -> 1.18 (glow fade)
+    // synced 1:1 with the arriving streams of flying sentences!
+    const frontierP = THREE.MathUtils.clamp((p - 0.10) / 0.86, 0, 1);
+    const frontierEase = frontierP * frontierP * (3 - 2 * frontierP);
+    bloomUniform.value = -0.14 + frontierEase * 1.32;
+
     if (p >= 1) {
       assemblyActive = false;
-      assemblyUniform.value = 1.0;
-      updateHeroSwirlPhrases(1.0);
+      swarmProgressUniform.value = 1.0;
+      bloomUniform.value = 1.20;
+      setSolidLilyVisible(true);
+      if (flyingSwarmMesh) flyingSwarmMesh.visible = false;
     }
   }
 
@@ -1652,23 +1858,27 @@ async function initSceneWithRealTimeProgress() {
 
   const afterPetalsCursor = await buildUltraDenseTextPetalsAsync();
   await buildUltraDenseTextStamensAndPistilAsync();
-  await buildUltraDenseTextStemAndLeavesAsync(afterPetalsCursor);
+  const leafConfigs = await buildUltraDenseTextStemAndLeavesAsync(afterPetalsCursor);
 
   updateLoadingUI(96);
   await yieldToFrame();
 
   ambientStars = buildAmbientStars();
-  buildHeroSwirlPhrases();
-  // Keep uAssemble = 0 during shader compile so the very first visible frame starts fully scattered!
-  assemblyUniform.value = 0.0;
-  updateHeroSwirlPhrases(0.0);
+  buildFlyingSentenceSwarm(leafConfigs);
+
+  // Pre-compile shaders cleanly with everything visible for 1 off-screen pass so frame 1 has ZERO hitch!
+  bloomUniform.value = 1.20;
+  swarmProgressUniform.value = 0.0;
+  setSolidLilyVisible(true);
   renderer.compile(scene, camera);
-  controls.update();
   composer.render();
+
+  // Set initial frontier before base so first visible frame is pure swirling sentences in dark space
+  bloomUniform.value = -0.14;
 
   updateLoadingUI(100);
   await waitForSmooth100();
-  await new Promise((resolve) => setTimeout(resolve, 160));
+  await new Promise((resolve) => setTimeout(resolve, 140));
 
   loadingOverlay.classList.add('fade-out');
   startFormationAnimation();
