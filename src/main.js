@@ -16,6 +16,8 @@ import {
   evaluateLeafNormal,
   createProportionalLeafGeometry,
   createLeafHighlightPatchGeometry,
+  prepareGridTileAssemblyGeometry,
+  prepareChunkAssemblyGeometry,
 } from './lilyGeometry.js';
 import {
   createDensePetalTypographyTextureAsync,
@@ -23,6 +25,7 @@ import {
   createDenseTubularTypographyTexture,
   createHighlightPhraseTexture,
   createSoftGlowTexture,
+  createSwirlPhraseAtlasTexture,
   yieldToFrame,
 } from './textTexture.js';
 
@@ -96,6 +99,7 @@ const glowModeLabel = document.getElementById('glow-mode-label');
 const btnAutoRotate = document.getElementById('btn-autorotate');
 const btnZoomIn = document.getElementById('btn-zoom-in');
 const btnZoomOut = document.getElementById('btn-zoom-out');
+const btnReplay = document.getElementById('btn-replay');
 const btnReset = document.getElementById('btn-reset');
 
 const hudSearchEl = document.getElementById('hud-search');
@@ -219,6 +223,211 @@ const primaryHitboxByLang = new Map();
 let uniqueSearchEntries = [];
 let ambientStars = null;
 
+// --- GPU Scattered-Words -> Solid Lily Formation Shader Engine ---
+// uAssemble: 0.0 = all phrase tiles scattered widely in 3D space -> 1.0 = seamlessly fused solid lily!
+const assemblyUniform = { value: 0.0 };
+let assemblyActive = false;
+let assemblyStartTime = 0;
+const ASSEMBLY_DURATION_MS = 4100;
+
+function applyAssemblyShader(material) {
+  material.customProgramCacheKey = () => 'lily-assemble-v1';
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uAssemble = assemblyUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uAssemble;
+        attribute vec3 aTileCenter;
+        attribute vec3 aScatterPos;
+        attribute vec3 aScatterAxis;
+        attribute vec3 aAnimParams;
+
+        vec3 rotateAroundAxis(vec3 v, vec3 axis, float angle) {
+          float c = cos(angle);
+          float s = sin(angle);
+          return v * c + cross(axis, v) * s + axis * dot(axis, v) * (1.0 - c);
+        }`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        float asmDelay = aAnimParams.x;
+        float asmLocalT = clamp((uAssemble - asmDelay) / max(0.001, 1.0 - asmDelay), 0.0, 1.0);
+        float asmInv = 1.0 - asmLocalT;
+        float asmEase = 1.0 - asmInv * asmInv * asmInv * asmInv * asmInv;
+        float asmScatter = 1.0 - asmEase;
+
+        if (asmScatter > 0.0001) {
+          vec3 asmLocalOff = transformed - aTileCenter;
+          asmLocalOff = rotateAroundAxis(asmLocalOff, aScatterAxis, aAnimParams.z * asmScatter);
+          asmLocalOff *= (1.0 + 0.42 * asmScatter);
+
+          vec3 asmCenter = mix(aTileCenter, aScatterPos, asmScatter);
+          float asmSwirl = aAnimParams.y * asmScatter * asmScatter;
+          float asmCs = cos(asmSwirl);
+          float asmSn = sin(asmSwirl);
+          asmCenter = vec3(
+            asmCenter.x * asmCs - asmCenter.z * asmSn,
+            asmCenter.y + sin(asmScatter * 3.14159265) * 1.15,
+            asmCenter.x * asmSn + asmCenter.z * asmCs
+          );
+
+          transformed = asmCenter + asmLocalOff;
+        }`
+      );
+  };
+}
+
+// --- Soaring Hero "I Love You" Phrase Swarm (makes scattered phrases unmistakably readable mid-flight!) ---
+let swirlHeroGroup = null;
+const swirlHeroItems = [];
+
+function buildHeroSwirlPhrases() {
+  const { texture, cols, rows } = createSwirlPhraseAtlasTexture(LOVE_LANGUAGES);
+  swirlHeroGroup = new THREE.Group();
+  lilyRoot.add(swirlHeroGroup);
+
+  const count = 110;
+  const totalCells = cols * rows;
+
+  for (let i = 0; i < count; i++) {
+    const cellIdx = i % totalCells;
+    const col = cellIdx % cols;
+    const row = Math.floor(cellIdx / cols);
+
+    const planeGeo = new THREE.PlaneGeometry(1.45, 0.36);
+    const uvAttr = planeGeo.getAttribute('uv');
+    const u0 = col / cols;
+    const u1 = (col + 1) / cols;
+    // Flip Y for canvas top-down row order
+    const v1 = 1 - row / rows;
+    const v0 = 1 - (row + 1) / rows;
+    uvAttr.setXY(0, u0, v1);
+    uvAttr.setXY(1, u1, v1);
+    uvAttr.setXY(2, u0, v0);
+    uvAttr.setXY(3, u1, v0);
+    uvAttr.needsUpdate = true;
+
+    const mat = new THREE.MeshBasicMaterial({
+      map: texture,
+      transparent: true,
+      opacity: 0.96,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+
+    const mesh = new THREE.Mesh(planeGeo, mat);
+    mesh.frustumCulled = false;
+
+    // Destination right inside one of the 6 lily petals
+    const pIdx = i % 6;
+    const isOuter = pIdx % 2 === 1;
+    const uTarget = ((i * 37) % 100) / 50 - 1;
+    const vTarget = 0.14 + (((i * 53) % 100) / 100) * 0.78;
+    const destPos = evaluatePetalPoint(uTarget * 0.85, vTarget, isOuter, pIdx, 0.05);
+    destPos.applyAxisAngle(new THREE.Vector3(1, 0, 0), 0.22);
+
+    // Wide scattered cosmic start position swirling around viewer
+    const radius = 6.2 + ((i * 71) % 100) / 100 * 10.5;
+    const theta = (i / count) * Math.PI * 2 * 3.7;
+    const phi = Math.acos(2 * (((i * 29) % 100) / 100) - 1);
+    const startPos = new THREE.Vector3(
+      Math.sin(phi) * Math.cos(theta) * radius,
+      Math.cos(phi) * radius * 0.78 + 1.4,
+      Math.sin(phi) * Math.sin(theta) * radius
+    );
+
+    const startRot = new THREE.Euler(
+      (((i * 19) % 100) / 100 - 0.5) * 2.2,
+      (((i * 43) % 100) / 100 - 0.5) * 3.1,
+      (((i * 61) % 100) / 100 - 0.5) * 1.4
+    );
+
+    swirlHeroGroup.add(mesh);
+    swirlHeroItems.push({
+      mesh,
+      mat,
+      startPos,
+      destPos,
+      startRot,
+      delay: (((i * 17) % 100) / 100) * 0.22,
+      swirl: (i % 2 === 0 ? 1 : -1) * (1.3 + (((i * 31) % 100) / 100) * 1.8),
+      baseScale: 0.78 + (((i * 13) % 100) / 100) * 0.72,
+    });
+  }
+}
+
+function updateHeroSwirlPhrases(progress) {
+  if (!swirlHeroGroup) return;
+  if (progress >= 0.97) {
+    swirlHeroGroup.visible = false;
+    return;
+  }
+  swirlHeroGroup.visible = true;
+
+  for (const item of swirlHeroItems) {
+    const localT = THREE.MathUtils.clamp((progress - item.delay) / Math.max(0.01, 0.92 - item.delay), 0, 1);
+    const inv = 1 - localT;
+    const ease = 1 - inv * inv * inv * inv;
+    const scatter = 1 - ease;
+
+    // Spiral inward from cosmic startPos -> lily petal destPos
+    const x = THREE.MathUtils.lerp(item.destPos.x, item.startPos.x, scatter);
+    const y = THREE.MathUtils.lerp(item.destPos.y, item.startPos.y, scatter) + Math.sin(scatter * Math.PI) * 0.9;
+    const z = THREE.MathUtils.lerp(item.destPos.z, item.startPos.z, scatter);
+
+    const swirl = item.swirl * scatter * scatter;
+    const cs = Math.cos(swirl);
+    const sn = Math.sin(swirl);
+
+    item.mesh.position.set(x * cs - z * sn, y, x * sn + z * cs);
+    item.mesh.rotation.set(
+      item.startRot.x * scatter,
+      item.startRot.y * scatter + swirl * 0.5,
+      item.startRot.z * scatter
+    );
+
+    const scale = item.baseScale * (0.35 + 0.85 * scatter);
+    item.mesh.scale.setScalar(scale);
+
+    // Smoothly dissolve right as each soaring phrase merges into the solid petal tapestry!
+    const fadeOut = 1 - THREE.MathUtils.smoothstep(localT, 0.62, 0.96);
+    const fadeIn = THREE.MathUtils.smoothstep(progress, 0.0, 0.06);
+    item.mat.opacity = 0.95 * fadeOut * fadeIn;
+  }
+}
+
+function startFormationAnimation() {
+  selectedHitbox = null;
+  hoveredHitbox = null;
+  updateCardAndHighlight();
+  cancelCameraAnim();
+
+  velAzimuth = 0;
+  velVerticalY = 0;
+  velPolar = 0;
+  velZoom = 0;
+
+  // Position camera slightly wider for an awe-inspiring view of the swirling galaxy of phrases,
+  // then glide gracefully inward as the 681-language lily blooms together!
+  const pose = getDefaultCameraPose();
+  const wideStartPos = pose.pos.clone().multiplyScalar(1.22);
+  wideStartPos.y += 0.9;
+  camera.position.copy(wideStartPos);
+  controls.target.copy(pose.target);
+  controls.update();
+
+  assemblyUniform.value = 0.0;
+  assemblyActive = true;
+  assemblyStartTime = performance.now();
+  updateHeroSwirlPhrases(0.0);
+
+  // Smooth camera glide-in synced with the lily assembly
+  startCameraFlyTo(pose.pos, pose.target, ASSEMBLY_DURATION_MS * 0.92);
+}
+
 function scoreHitboxVisibility(hb) {
   const vMid = (hb.vMin + hb.vMax) * 0.5;
   const uSpan = hb.uMax - hb.uMin;
@@ -253,7 +462,18 @@ async function buildUltraDenseTextPetalsAsync() {
 
     langCursor = nextCursor;
 
-    const geo = createProportionalPetalGeometry(isOuter, pIdx, 44, 68);
+    const rawGeo = createProportionalPetalGeometry(isOuter, pIdx, 44, 68);
+    const geo = prepareGridTileAssemblyGeometry(rawGeo, 44, 68, {
+      tileQuadsU: 4,
+      tileQuadsV: 3,
+      delayBase: isOuter ? 0.12 : 0.04,
+      delaySpan: 0.28,
+      scatterRadiusMin: 7.5,
+      scatterRadiusMax: 16.5,
+      seedOffset: pIdx + 1,
+    });
+    rawGeo.dispose();
+
     const mat = new THREE.MeshStandardMaterial({
       map: texture,
       emissiveMap: texture,
@@ -266,8 +486,10 @@ async function buildUltraDenseTextPetalsAsync() {
       depthWrite: true,
       side: THREE.DoubleSide,
     });
+    applyAssemblyShader(mat);
 
     const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
     const taggedHitboxes = hitboxes.map((hb) => ({
       ...hb,
       kind: 'petal',
@@ -326,6 +548,7 @@ async function buildUltraDenseTextStamensAndPistilAsync() {
     depthWrite: true,
     side: THREE.DoubleSide,
   });
+  applyAssemblyShader(stamenMat);
 
   const { texture: antherTex, hitboxes: antherHitboxes } = createDenseTubularTypographyTexture(
     LOVE_LANGUAGES,
@@ -344,6 +567,7 @@ async function buildUltraDenseTextStamensAndPistilAsync() {
     depthWrite: true,
     side: THREE.DoubleSide,
   });
+  applyAssemblyShader(antherMat);
 
   otherFlowerMaterials.push(
     { mat: stamenMat, baseEmissive: 0.88 },
@@ -357,7 +581,16 @@ async function buildUltraDenseTextStamensAndPistilAsync() {
     new THREE.Vector3(-0.02, 1.85, 0.10),
     new THREE.Vector3(0.03, 2.75, 0.16),
   ]);
-  const pistilMesh = new THREE.Mesh(new THREE.TubeGeometry(pistilCurve, 32, 0.046, 12, false), stamenMat);
+  const rawPistilGeo = new THREE.TubeGeometry(pistilCurve, 32, 0.046, 12, false);
+  const pistilGeo = prepareChunkAssemblyGeometry(rawPistilGeo, {
+    trianglesPerChunk: 14,
+    delayBase: 0.02,
+    delaySpan: 0.2,
+    seedOffset: 201,
+  });
+  rawPistilGeo.dispose();
+  const pistilMesh = new THREE.Mesh(pistilGeo, stamenMat);
+  pistilMesh.frustumCulled = false;
   pistilMesh.userData = {
     kind: 'tube',
     hitboxes: stamenHitboxes,
@@ -373,7 +606,16 @@ async function buildUltraDenseTextStamensAndPistilAsync() {
   const stigmaTop = pistilCurve.getPoint(1);
   for (let i = 0; i < 3; i++) {
     const a = (i * Math.PI * 2) / 3;
-    const lobe = new THREE.Mesh(new THREE.SphereGeometry(0.075, 14, 14), antherMat);
+    const rawLobeGeo = new THREE.SphereGeometry(0.075, 14, 14);
+    const lobeGeo = prepareChunkAssemblyGeometry(rawLobeGeo, {
+      trianglesPerChunk: 18,
+      delayBase: 0.14,
+      delaySpan: 0.16,
+      seedOffset: 210 + i,
+    });
+    rawLobeGeo.dispose();
+    const lobe = new THREE.Mesh(lobeGeo, antherMat);
+    lobe.frustumCulled = false;
     lobe.scale.set(1.12, 0.82, 1.12);
     lobe.position.set(stigmaTop.x + Math.cos(a) * 0.045, stigmaTop.y + 0.025, stigmaTop.z + Math.sin(a) * 0.045);
     lobe.userData = {
@@ -403,7 +645,16 @@ async function buildUltraDenseTextStamensAndPistilAsync() {
       new THREE.Vector3(cosA * spread, heightVar, sinA * spread),
     ]);
 
-    const filMesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 26, 0.028, 10, false), stamenMat);
+    const rawFilGeo = new THREE.TubeGeometry(curve, 26, 0.028, 10, false);
+    const filGeo = prepareChunkAssemblyGeometry(rawFilGeo, {
+      trianglesPerChunk: 14,
+      delayBase: 0.06,
+      delaySpan: 0.2,
+      seedOffset: 220 + i,
+    });
+    rawFilGeo.dispose();
+    const filMesh = new THREE.Mesh(filGeo, stamenMat);
+    filMesh.frustumCulled = false;
     filMesh.userData = {
       kind: 'tube',
       hitboxes: stamenHitboxes,
@@ -416,7 +667,16 @@ async function buildUltraDenseTextStamensAndPistilAsync() {
     interactiveMeshes.push(filMesh);
 
     const tip = curve.getPoint(1);
-    const anther = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.28, 10, 14), antherMat);
+    const rawAntherGeo = new THREE.CapsuleGeometry(0.068, 0.28, 10, 14);
+    const antherGeo = prepareChunkAssemblyGeometry(rawAntherGeo, {
+      trianglesPerChunk: 22,
+      delayBase: 0.15,
+      delaySpan: 0.16,
+      seedOffset: 240 + i,
+    });
+    rawAntherGeo.dispose();
+    const anther = new THREE.Mesh(antherGeo, antherMat);
+    anther.frustumCulled = false;
     anther.position.copy(tip);
     anther.rotation.set(0.32, -angle, Math.PI * 0.42);
     anther.userData = {
@@ -463,10 +723,20 @@ async function buildUltraDenseTextStemAndLeavesAsync(startCursor) {
     depthWrite: true,
     side: THREE.DoubleSide,
   });
+  applyAssemblyShader(stemMat);
   otherFlowerMaterials.push({ mat: stemMat, baseEmissive: 0.62 });
 
-  // Slender graceful stem (100% clickable!)
-  const stemMesh = new THREE.Mesh(new THREE.TubeGeometry(stemCurve, 48, 0.105, 14, false), stemMat);
+  // Slender graceful stem (100% clickable + swirls into place!)
+  const rawStemGeo = new THREE.TubeGeometry(stemCurve, 48, 0.105, 14, false);
+  const stemGeo = prepareChunkAssemblyGeometry(rawStemGeo, {
+    trianglesPerChunk: 14,
+    delayBase: 0.0,
+    delaySpan: 0.18,
+    seedOffset: 301,
+  });
+  rawStemGeo.dispose();
+  const stemMesh = new THREE.Mesh(stemGeo, stemMat);
+  stemMesh.frustumCulled = false;
   stemMesh.userData = {
     kind: 'tube',
     hitboxes: stemHitboxes,
@@ -479,8 +749,16 @@ async function buildUltraDenseTextStemAndLeavesAsync(startCursor) {
   interactiveMeshes.push(stemMesh);
 
   // Subtle calyx receptacle seamlessly uniting the tilted bloom base & stem
-  const calyxGeo = new THREE.CylinderGeometry(0.24, 0.11, 0.42, 16, 1, true);
+  const rawCalyxGeo = new THREE.CylinderGeometry(0.24, 0.11, 0.42, 16, 1, true);
+  const calyxGeo = prepareChunkAssemblyGeometry(rawCalyxGeo, {
+    trianglesPerChunk: 8,
+    delayBase: 0.02,
+    delaySpan: 0.14,
+    seedOffset: 309,
+  });
+  rawCalyxGeo.dispose();
   const calyxMesh = new THREE.Mesh(calyxGeo, stemMat);
+  calyxMesh.frustumCulled = false;
   calyxMesh.position.set(0, -0.1, 0);
   calyxMesh.userData = {
     kind: 'tube',
@@ -496,7 +774,7 @@ async function buildUltraDenseTextStemAndLeavesAsync(startCursor) {
   updateLoadingUI(83);
   await yieldToFrame();
 
-  // 6 Sleek, Harmoniously Proportioned Spiraling Lily Leaves (all 100% clickable!)
+  // 6 Sleek, Harmoniously Proportioned Spiraling Lily Leaves (all 100% clickable + swirl into place!)
   const leafConfigs = [
     { stemT: 0.20, angle: 0.45, length: 2.85, maxHalfWidth: 0.42, droop: 0.92 },
     { stemT: 0.32, angle: 2.25, length: 3.25, maxHalfWidth: 0.46, droop: 1.08 },
@@ -517,7 +795,18 @@ async function buildUltraDenseTextStemAndLeavesAsync(startCursor) {
     );
     cursor = nextCursor;
 
-    const geo = createProportionalLeafGeometry(cfg, 18, 40);
+    const rawLeafGeo = createProportionalLeafGeometry(cfg, 18, 40);
+    const geo = prepareGridTileAssemblyGeometry(rawLeafGeo, 18, 40, {
+      tileQuadsU: 3,
+      tileQuadsV: 4,
+      delayBase: 0.08 + idx * 0.02,
+      delaySpan: 0.24,
+      scatterRadiusMin: 7.0,
+      scatterRadiusMax: 15.0,
+      seedOffset: 400 + idx,
+    });
+    rawLeafGeo.dispose();
+
     const mat = new THREE.MeshStandardMaterial({
       map: texture,
       emissiveMap: texture,
@@ -529,6 +818,7 @@ async function buildUltraDenseTextStemAndLeavesAsync(startCursor) {
       depthWrite: true,
       side: THREE.DoubleSide,
     });
+    applyAssemblyShader(mat);
     otherFlowerMaterials.push({ mat, baseEmissive: 0.64 });
 
     const taggedLeafHitboxes = leafHitboxes.map((hb) => ({
@@ -540,6 +830,7 @@ async function buildUltraDenseTextStemAndLeavesAsync(startCursor) {
     }));
 
     const leafMesh = new THREE.Mesh(geo, mat);
+    leafMesh.frustumCulled = false;
     leafMesh.userData = {
       kind: 'leaf',
       leafIndex: idx,
@@ -1003,8 +1294,8 @@ const activePointers = new Set();
 let wasMultiTouch = false;
 
 canvas.addEventListener('pointermove', (e) => {
-  // Never run heavy raycasting during touch drags or while dragging with mouse button held!
-  if (e.pointerType !== 'mouse' || e.buttons !== 0 || interactiveMeshes.length === 0) return;
+  // Never run heavy raycasting during touch drags, mouse drags, or mid-assembly animation!
+  if (e.pointerType !== 'mouse' || e.buttons !== 0 || assemblyActive || interactiveMeshes.length === 0) return;
   const rect = canvas.getBoundingClientRect();
   pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
   pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
@@ -1043,7 +1334,7 @@ canvas.addEventListener('pointerup', (e) => {
     if (activePointers.size === 0) wasMultiTouch = false;
     return;
   }
-  if (interactiveMeshes.length === 0) return;
+  if (assemblyActive || interactiveMeshes.length === 0) return;
 
   const tapThreshold = e.pointerType === 'touch' ? 14 : 6;
   const dist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
@@ -1114,6 +1405,7 @@ btnZoomOut.addEventListener('click', () => {
   velZoom += 0.75;
 });
 
+btnReplay.addEventListener('click', startFormationAnimation);
 btnReset.addEventListener('click', resetCamera);
 
 cardCloseBtn.addEventListener('click', () => {
@@ -1295,6 +1587,19 @@ function animate() {
   requestAnimationFrame(animate);
   const t = clock.getElapsedTime();
 
+  // Drive the post-loading Scattered Words -> Solid 3D Lily Formation Animation!
+  if (assemblyActive) {
+    const elapsed = performance.now() - assemblyStartTime;
+    const p = Math.min(1, elapsed / ASSEMBLY_DURATION_MS);
+    assemblyUniform.value = p;
+    updateHeroSwirlPhrases(p);
+    if (p >= 1) {
+      assemblyActive = false;
+      assemblyUniform.value = 1.0;
+      updateHeroSwirlPhrases(1.0);
+    }
+  }
+
   lilyRoot.rotation.z = Math.sin(t * 0.55) * 0.02;
   lilyRoot.rotation.x = Math.cos(t * 0.42) * 0.014;
   lilyRoot.position.y = Math.sin(t * 0.72) * 0.07;
@@ -1353,15 +1658,20 @@ async function initSceneWithRealTimeProgress() {
   await yieldToFrame();
 
   ambientStars = buildAmbientStars();
+  buildHeroSwirlPhrases();
+  // Keep uAssemble = 0 during shader compile so the very first visible frame starts fully scattered!
+  assemblyUniform.value = 0.0;
+  updateHeroSwirlPhrases(0.0);
   renderer.compile(scene, camera);
   controls.update();
   composer.render();
 
   updateLoadingUI(100);
   await waitForSmooth100();
-  await new Promise((resolve) => setTimeout(resolve, 180));
+  await new Promise((resolve) => setTimeout(resolve, 160));
 
   loadingOverlay.classList.add('fade-out');
+  startFormationAnimation();
   animate();
 }
 

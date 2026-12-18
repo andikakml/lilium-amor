@@ -738,3 +738,56 @@ export function createSoftGlowTexture() {
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
+
+/**
+ * Generates a single 1024x1024 crisp 4x16 texture atlas containing 64 diverse
+ * "I love you" world phrases used for the soaring scattered-words intro animation.
+ */
+export function createSwirlPhraseAtlasTexture(languages) {
+  const cols = 4;
+  const rows = 16;
+  const cellW = 256;
+  const cellH = 64;
+  const W = cols * cellW;
+  const H = rows * cellH;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, W, H);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  const total = cols * rows;
+  const step = Math.max(1, Math.floor(languages.length / total));
+
+  for (let i = 0; i < total; i++) {
+    const langData = languages[(i * step) % languages.length];
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const cx = col * cellW + cellW * 0.5;
+    const cy = row * cellH + cellH * 0.5;
+
+    let fontSize = 32;
+    while (fontSize > 14) {
+      ctx.font = `700 ${fontSize}px ${FONT_STACK}`;
+      if (ctx.measureText(langData.text).width <= cellW - 22) break;
+      fontSize -= 2;
+    }
+
+    const isWhite = i % 3 !== 0;
+    ctx.save();
+    ctx.shadowColor = isWhite ? '#60a5fa' : '#2563eb';
+    ctx.shadowBlur = 10;
+    ctx.fillStyle = isWhite ? '#ffffff' : '#93c5fd';
+    ctx.fillText(langData.text, cx, cy);
+    ctx.restore();
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  texture.needsUpdate = true;
+  return { texture, cols, rows };
+}
